@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "462183883832",
+    "project_id": "silentguardian-6739f",
+    "storage_bucket": "silentguardian-6739f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:462183883832:android:77a549b34dd319356872cd",
+        "android_client_info": {
+          "package_name": "com.example.silentguardian"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCtkTmQiVLWOOd8LUsptdkIgtJwW9vK79g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
