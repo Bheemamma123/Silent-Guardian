@@ -5,94 +5,131 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.util.Log
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 class ShakeDetector(
     private val sensorManager: SensorManager,
-    private val onShake: () -> Unit
+    private val onTripleShake: () -> Unit
 ) : SensorEventListener {
 
-    private var shakeCount = 0
-    private var firstShakeTime = 0L
-    private var lastShakeEventTime = 0L
-    private val minShakeGap = 800L
-
-    private var lastTriggerTime = 0L
-    private val triggerCooldown = 10_000L
-
-    private val shakeThreshold = 9f
-    private val timeWindow = 5000L
-
-    private var isRegistered = false
+    private val TAG = "SHAKE_TEST"
 
     private val accelerometer: Sensor? =
         sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
-    fun start() {
-        if (isRegistered) return
+    private var shakeCount = 0
+    private var firstShakeTime = 0L
+    private var lastShakeTime = 0L
+    private var lastTriggerTime = 0L
+    private var startTime = 0L
 
-        if (accelerometer == null) {
-            Log.e("SHAKE_TEST", "Accelerometer not found")
-            return
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastZ = 0f
+    private var initialized = false
+
+    private val START_IGNORE_TIME = 5000L
+    private val SHAKE_DELTA_THRESHOLD = 18f
+    private val MIN_TIME_BETWEEN_SHAKES = 600L
+    private val TRIPLE_SHAKE_WINDOW = 3500L
+    private val TRIGGER_COOLDOWN = 60_000L
+
+    fun start() {
+        shakeCount = 0
+        firstShakeTime = 0L
+        lastShakeTime = 0L
+
+        // IMPORTANT FIX: do NOT set this to current time
+        lastTriggerTime = 0L
+
+        startTime = System.currentTimeMillis()
+        initialized = false
+
+        accelerometer?.let {
+            sensorManager.registerListener(
+                this,
+                it,
+                SensorManager.SENSOR_DELAY_NORMAL
+            )
         }
 
-        sensorManager.registerListener(
-            this,
-            accelerometer,
-            SensorManager.SENSOR_DELAY_NORMAL
-        )
-
-        isRegistered = true
-        Log.d("SHAKE_TEST", "ShakeDetector started")
+        Log.d(TAG, "Shake detector started")
     }
 
     fun stop() {
-        if (!isRegistered) return
-
         sensorManager.unregisterListener(this)
-        isRegistered = false
-        Log.d("SHAKE_TEST", "ShakeDetector stopped")
+        shakeCount = 0
+        initialized = false
+        Log.d(TAG, "Shake detector stopped")
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null) return
 
+        val now = System.currentTimeMillis()
+
+        if (now - startTime < START_IGNORE_TIME) {
+            return
+        }
+
         val x = event.values[0]
         val y = event.values[1]
         val z = event.values[2]
 
-        val g = sqrt((x * x + y * y + z * z).toDouble()).toFloat()
-        val now = System.currentTimeMillis()
+        if (!initialized) {
+            lastX = x
+            lastY = y
+            lastZ = z
+            initialized = true
+            return
+        }
 
-        Log.d("SHAKE_TEST", "gForce = $g")
+        val deltaX = abs(x - lastX)
+        val deltaY = abs(y - lastY)
+        val deltaZ = abs(z - lastZ)
 
-        if (now - lastShakeEventTime < minShakeGap) return
+        lastX = x
+        lastY = y
+        lastZ = z
 
-        if (g > shakeThreshold) {
-            lastShakeEventTime = now
-            Log.d("SHAKE_TEST", "Shake movement detected count=$shakeCount")
+        val delta = sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ)
 
-            if (shakeCount == 0) {
-                firstShakeTime = now
-                shakeCount = 1
-            } else {
-                if (now - firstShakeTime <= timeWindow) {
-                    shakeCount++
-                } else {
-                    shakeCount = 1
-                    firstShakeTime = now
-                }
-            }
+        if (delta < SHAKE_DELTA_THRESHOLD) return
 
-            if (shakeCount >= 3) {
-                shakeCount = 0
+        if (lastTriggerTime != 0L && now - lastTriggerTime < TRIGGER_COOLDOWN) {
+            Log.d(TAG, "Blocked: trigger cooldown")
+            return
+        }
 
-                if (now - lastTriggerTime >= triggerCooldown) {
-                    lastTriggerTime = now
-                    Log.d("SHAKE_TEST", "3 shakes detected -> SOS")
-                    onShake()
-                }
-            }
+        if (now - lastShakeTime < MIN_TIME_BETWEEN_SHAKES) return
+
+        lastShakeTime = now
+
+        if (shakeCount == 0) {
+            firstShakeTime = now
+        }
+
+        if (now - firstShakeTime > TRIPLE_SHAKE_WINDOW) {
+            shakeCount = 1
+            firstShakeTime = now
+            Log.d(TAG, "Shake count reset = 1")
+            return
+        }
+
+        shakeCount++
+
+        Log.d(TAG, "Shake count = $shakeCount, delta=$delta")
+
+        if (shakeCount >= 3) {
+            Log.d(TAG, "TRIPLE SHAKE DETECTED")
+
+            lastTriggerTime = now
+            shakeCount = 0
+            firstShakeTime = 0L
+            lastShakeTime = 0L
+
+            onTripleShake.invoke()
         }
     }
 

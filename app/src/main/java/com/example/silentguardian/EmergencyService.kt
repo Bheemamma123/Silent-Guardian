@@ -2,16 +2,13 @@ package com.example.silentguardian
 
 import android.Manifest
 import android.app.*
-import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.SensorManager
 import android.location.Location
 import android.media.MediaRecorder
 import android.os.Build
-import android.os.Environment
 import android.os.IBinder
-import android.provider.MediaStore
 import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -21,18 +18,21 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import kotlin.coroutines.resume
 
 class EmergencyService : Service() {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private lateinit var prefs: PrefsHelper
+    private lateinit var uploader: AppwriteUploader
 
     private val fusedLocationClient by lazy {
         LocationServices.getFusedLocationProviderClient(this)
     }
 
     private var recorder: MediaRecorder? = null
+    private var audioFile: File? = null
 
     private lateinit var sensorManager: SensorManager
     private lateinit var shakeDetector: ShakeDetector
@@ -45,23 +45,23 @@ class EmergencyService : Service() {
     private val mutex = Mutex()
     private var isRunning = false
     private var lastTrigger = 0L
-
-    // Emergency can trigger only once in 60 seconds
-    private val cooldown = 60_000L
+    private val cooldown = 10_000L
 
     override fun onCreate() {
         super.onCreate()
 
         prefs = PrefsHelper(this)
+        uploader = AppwriteUploader(this)
+
         createChannel()
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Listening for triple shake or 'help me'")
+            buildNotification("Listening for triple shake or help me")
         )
 
-        // Triple shake trigger
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+
         shakeDetector = ShakeDetector(sensorManager) {
             scope.launch {
                 startEmergency("SHAKE")
@@ -74,7 +74,6 @@ class EmergencyService : Service() {
             Log.d(TAG, "Triple shake detector started")
         }
 
-        // Vosk AI voice trigger
         voskHelper = VoskVoiceHelper(applicationContext) {
             scope.launch {
                 startEmergency("VOICE_HELP_ME")
@@ -86,7 +85,6 @@ class EmergencyService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-
         if (intent?.action == "STOP") {
             stopSelf()
             return START_NOT_STICKY
@@ -94,7 +92,7 @@ class EmergencyService : Service() {
 
         startForeground(
             NOTIFICATION_ID,
-            buildNotification("Listening for triple shake or 'help me'")
+            buildNotification("Listening for triple shake or help me")
         )
 
         return START_STICKY
@@ -104,33 +102,27 @@ class EmergencyService : Service() {
         mutex.withLock {
             val now = System.currentTimeMillis()
 
-            if (isRunning) {
-                Log.d(TAG, "Blocked: emergency already running")
-                return
-            }
-
-            if (now - lastTrigger < cooldown) {
-                Log.d(TAG, "Blocked: cooldown active")
-                return
-            }
+            if (isRunning) return
+            if (now - lastTrigger < cooldown) return
 
             isRunning = true
             lastTrigger = now
-
             Log.d(TAG, "Emergency allowed by: $triggerSource")
         }
 
         try {
-            Log.d(TAG, "EMERGENCY STARTED")
-
             startRecording()
+            startPhotoCapture()
 
             val location = getLocation()
+
+            delay(2000)
             sendSms(location)
 
             delay(10_000)
-
             stopRecording()
+
+            uploadAudioToAppwrite()
 
             Log.d(TAG, "EMERGENCY COMPLETED")
 
@@ -140,6 +132,18 @@ class EmergencyService : Service() {
             mutex.withLock {
                 isRunning = false
             }
+        }
+    }
+
+    private fun startPhotoCapture() {
+        try {
+            val intent = Intent(this, PhotoCaptureActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            Log.d(TAG, "Photo capture started")
+        } catch (e: Exception) {
+            Log.e(TAG, "Photo capture error", e)
         }
     }
 
@@ -198,38 +202,12 @@ class EmergencyService : Service() {
 
     private fun startRecording() {
         try {
-            if (recorder != null) {
-                Log.d(TAG, "Recorder already running")
-                return
-            }
+            if (recorder != null) return
 
-            val fileName = "SG_${System.currentTimeMillis()}.3gp"
+            val folder = File(getExternalFilesDir(null), "SilentGuardian")
+            if (!folder.exists()) folder.mkdirs()
 
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/3gpp")
-                put(
-                    MediaStore.Audio.Media.RELATIVE_PATH,
-                    Environment.DIRECTORY_MUSIC + "/SilentGuardian"
-                )
-            }
-
-            val uri = contentResolver.insert(
-                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                values
-            )
-
-            if (uri == null) {
-                Log.e(TAG, "Audio URI creation failed")
-                return
-            }
-
-            val fileDescriptor = contentResolver.openFileDescriptor(uri, "w")?.fileDescriptor
-
-            if (fileDescriptor == null) {
-                Log.e(TAG, "Audio file descriptor failed")
-                return
-            }
+            audioFile = File(folder, "SG_Audio_${System.currentTimeMillis()}.3gp")
 
             recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 MediaRecorder(this)
@@ -242,12 +220,12 @@ class EmergencyService : Service() {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.THREE_GPP)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AMR_NB)
-                setOutputFile(fileDescriptor)
+                setOutputFile(audioFile!!.absolutePath)
                 prepare()
                 start()
             }
 
-            Log.d(TAG, "Audio recording started: Music/SilentGuardian/$fileName")
+            Log.d(TAG, "Audio recording started: ${audioFile!!.absolutePath}")
 
         } catch (e: Exception) {
             Log.e(TAG, "Audio start error", e)
@@ -259,11 +237,25 @@ class EmergencyService : Service() {
         try {
             recorder?.stop()
             recorder?.release()
-            Log.d(TAG, "Audio saved in Music/SilentGuardian")
+            Log.d(TAG, "Audio saved: ${audioFile?.absolutePath}")
         } catch (e: Exception) {
             Log.e(TAG, "Audio stop error", e)
         } finally {
             recorder = null
+        }
+    }
+
+    private fun uploadAudioToAppwrite() {
+        val file = audioFile
+
+        if (file == null || !file.exists()) {
+            Log.e("APPWRITE", "Audio file not found")
+            return
+        }
+
+        scope.launch {
+            val url = uploader.uploadFile(file)
+            Log.d("APPWRITE", "Uploaded audio URL: $url")
         }
     }
 
@@ -302,7 +294,6 @@ class EmergencyService : Service() {
         }
 
         stopRecording()
-
         super.onDestroy()
     }
 

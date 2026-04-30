@@ -7,7 +7,7 @@ import org.vosk.Model
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
 import org.vosk.android.SpeechService
-import org.vosk.android.StorageService
+import java.io.File
 
 class VoskVoiceHelper(
     private val context: Context,
@@ -16,36 +16,35 @@ class VoskVoiceHelper(
 
     private var speechService: SpeechService? = null
     private var lastTriggerTime = 0L
-    private var helpMeConfirmCount = 0
 
     private val TAG = "VOSK"
-    private val keyword = "help me"
     private val cooldownMs = 60_000L
 
     fun startListening() {
-        StorageService.unpack(
-            context,
-            "model",
-            "model",
-            { model: Model ->
-                startRecognizer(model)
-            },
-            { exception ->
-                Log.e(TAG, "Model load failed", exception)
+        try {
+            val modelDir = File(context.filesDir, "model")
+
+            if (!modelDir.exists()) {
+                copyAssetFolder("model", modelDir)
             }
-        )
+
+            val model = Model(modelDir.absolutePath)
+            startRecognizer(model)
+
+        } catch (e: Exception) {
+            Log.e(TAG, "Model load failed", e)
+        }
     }
 
     private fun startRecognizer(model: Model) {
         try {
             val recognizer = Recognizer(model, 16000.0f)
-
             speechService = SpeechService(recognizer, 16000.0f)
 
             speechService?.startListening(object : RecognitionListener {
 
                 override fun onPartialResult(hypothesis: String?) {
-                    // Ignore partial results to avoid noise triggers
+                    // ignore partial results
                 }
 
                 override fun onResult(hypothesis: String?) {
@@ -58,12 +57,10 @@ class VoskVoiceHelper(
 
                 override fun onError(exception: Exception?) {
                     Log.e(TAG, "Recognition error", exception)
-                    helpMeConfirmCount = 0
                 }
 
                 override fun onTimeout() {
                     Log.d(TAG, "Recognition timeout")
-                    helpMeConfirmCount = 0
                 }
             })
 
@@ -81,44 +78,59 @@ class VoskVoiceHelper(
             val json = JSONObject(result)
             val text = json.optString("text", "").lowercase().trim()
 
-            Log.d(TAG, "Final text: $text")
+            Log.d(TAG, "Detected text: $text")
 
-            if (text == keyword) {
-                helpMeConfirmCount++
-                Log.d(TAG, "Help me confirmation count: $helpMeConfirmCount")
-            } else {
-                helpMeConfirmCount = 0
-                return
-            }
-
-            if (helpMeConfirmCount < 2) {
-                Log.d(TAG, "Waiting for second confirmation")
+            if (!text.contains("help me")) {
+                Log.d(TAG, "Ignored: help me not found")
                 return
             }
 
             val now = System.currentTimeMillis()
 
             if (now - lastTriggerTime < cooldownMs) {
-                Log.d(TAG, "Voice blocked: cooldown")
-                helpMeConfirmCount = 0
+                Log.d(TAG, "Voice blocked by cooldown")
                 return
             }
 
             lastTriggerTime = now
-            helpMeConfirmCount = 0
 
-            Log.d(TAG, "HELP ME detected exactly twice")
+            Log.d(TAG, "HELP ME detected. Triggering emergency now.")
             onTrigger.invoke()
 
         } catch (e: Exception) {
-            helpMeConfirmCount = 0
             Log.e(TAG, "Text parse error", e)
         }
     }
 
+    private fun copyAssetFolder(assetPath: String, outDir: File) {
+        outDir.mkdirs()
+
+        val assets = context.assets.list(assetPath) ?: return
+
+        for (asset in assets) {
+            val childAssetPath = "$assetPath/$asset"
+            val childOutFile = File(outDir, asset)
+
+            val children = context.assets.list(childAssetPath)
+
+            if (children != null && children.isNotEmpty()) {
+                copyAssetFolder(childAssetPath, childOutFile)
+            } else {
+                context.assets.open(childAssetPath).use { input ->
+                    childOutFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+            }
+        }
+    }
+
     fun stopListening() {
-        speechService?.stop()
-        speechService = null
-        helpMeConfirmCount = 0
+        try {
+            speechService?.stop()
+            speechService = null
+        } catch (e: Exception) {
+            Log.e(TAG, "Stop listening error", e)
+        }
     }
 }

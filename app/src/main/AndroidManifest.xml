@@ -2,12 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.silentguardian">
 
+    <!-- FEATURES -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="true" />
 
+    <!-- PERMISSIONS -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -30,6 +32,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
+    <!-- APPLICATION -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -39,6 +42,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SilentGuardian">
 
+        <!-- LAUNCHER -->
         <activity
             android:name=".RegisterActivity"
             android:exported="true">
@@ -47,12 +51,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
+        <activity
+            android:name=".PhotoCaptureActivity"
+            android:exported="false" />
+        <!-- OTHER ACTIVITIES -->
         <activity android:name=".LoginActivity" android:exported="true" />
         <activity android:name=".MainActivity" android:exported="true" />
         <activity android:name=".CameraActivity" android:exported="true" />
-        <activity android:name=".VideoActivity" android:exported="true" />
 
+        <!-- SERVICES -->
         <service
             android:name=".EmergencyService"
             android:exported="false"
